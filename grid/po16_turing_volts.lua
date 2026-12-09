@@ -7,7 +7,7 @@
 -- Computer -> dump  : MIDI ch 16, CC 127   -> every pot re-sends its value
 -- Computer -> ping  : MIDI ch 16, CC 126   -> reply ch 16 CC 126 = B*8+R
 -- v = visual pot position 0..15, row-major from top-left, whatever the rotation.
--- Layer 1 (pot value) is set to blue so red only ever means "active bit".
+-- Layer 1 (pot value) is set to black, so a pot is dark unless its bit is active (full red).
 --
 -- rx_mode(type, mask): mask bits are 1 = forward from USB, 2 = handle external
 -- (host) MIDI in Lua, 4 = handle internal. 3 is needed for midirx_cb to fire.
@@ -15,7 +15,7 @@
 B=element[0] and 0 or 1 R=module_rotation() L=2
 function X(e) return element[e+B] end
 function V(e) local r,c=e//4,e%4 for _=1,R do r,c=c,3-r end return r*4+c end
-function C() for e=0,15 do local l=X(e):led_index() led_color(l,1,0,60,255) led_color(l,L,255,0,0) end end
+function C() for e=0,15 do local l=X(e):led_index() led_color(l,1,0,0,0) led_color(l,L,255,0,0) end end
 E={} for e=0,15 do E[V(e)]=e led_value(X(e):led_index(),L,0) end C()
 midi_auto_ch=function(s) return 0 end
 midi_auto_cmd=function(s) return 176 end

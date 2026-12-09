@@ -13,7 +13,7 @@ commit `4fc4a95`). See [docs/](docs/) for the original card's manual and technic
 | Z switch | Behaviour |
 | --- | --- |
 | **Up** | Stock Turing Machine. Grid LEDs off, pots ignored. |
-| **Middle** (preset 2) | **Volts mode**: each Grid pot sets the voltage for one bit of the shift register. Each output is the sum of the pots whose bits are on (clipped at full scale). The Grid lights active bits red as they shift across the pots. |
+| **Middle** (preset 2) | **Volts mode**: each Grid pot sets the voltage for one bit of the shift register. Each output is the sum of the pots whose bits are on (clipped at full scale). The Grid lights active bits full red as they shift across the pots; all other pots stay dark. |
 
 - **Top 8 pots** (rows 1–2) → channel 1, bits 0–7.
 - **Bottom 8 pots** (rows 3–4) → channel 2, bits 0–7.
@@ -93,7 +93,7 @@ Other commands: `ping`, `chase`, `led N`, `off`.
 ### Grid notes
 
 - `rx_mode(0, 3)` is required. The mask bits are 1 = forward from USB, 2 = handle external (host) MIDI in Lua, 4 = handle internal. With only bit 1 set, `midirx_cb` never fires.
-- Each pot's own Color block sets LED layer 1 after the System Setup runs. The script re-applies the blue base colour on every dump request, so red (layer 2) only ever means "active bit".
+- Each pot's own Color block sets LED layer 1 after the System Setup runs. The script sets layer 1 to black on every dump request, so a pot is dark unless its bit is active, when it lights full red (layer 2).
 - Grid Editor's debug panel has a Lua **Evaluate** console, handy for checking module state.
 
 ## Firmware changes vs. upstream v1.5
