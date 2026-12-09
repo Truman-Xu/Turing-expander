@@ -447,7 +447,9 @@ void MainApp::updateMainTuring()
             turingPWM1.ForceFirstBit(force);
 
         uint16_t reg = turingPWM1.DAC_16();
-        uint8_t volts = chain ? VoltsSum(reg, 0, 16) : VoltsSum(reg, 0, 8);
+        // Only pots inside the loop count (lengths below 8 leave the rest of the section unused)
+        int len1 = turingPWM1.returnLength();
+        uint8_t volts = chain ? VoltsSum(reg, 0, 16) : VoltsSum(reg, 0, len1 < 8 ? len1 : 8);
         int note = turingPWM1.NoteFromValue(volts) + midiOffset;
         WriteChannel1(volts, note);
         if (chain)
@@ -479,7 +481,8 @@ void MainApp::updateDivTuring()
             turingPWM2.ForceFirstBit(force);
 
         // Bottom 8 pots follow channel 2's bits 0-7
-        uint8_t volts = VoltsSum(turingPWM2.DAC_16(), 8, 8);
+        int len2 = turingPWM2.returnLength();
+        uint8_t volts = VoltsSum(turingPWM2.DAC_16(), 8, len2 < 8 ? len2 : 8);
         WriteChannel2(volts, turingPWM2.NoteFromValue(volts) + midiOffset);
         return;
     }
@@ -658,6 +661,17 @@ uint16_t MainApp::GridLedMask()
     if (ChainMode())
         return reg1;
     return (uint16_t)((reg1 & 0xFF) | ((turingPWM2.DAC_16() & 0xFF) << 8));
+}
+
+// Pots inside the loop: the first `length` pots of each section (all 16 when chained)
+uint16_t MainApp::GridLoopMask()
+{
+    if (!gridMode || ModeSwitch())
+        return 0;
+    if (ChainMode())
+        return 0xFFFF;
+    auto section = [](int len) { return (uint16_t)(len >= 8 ? 0xFF : (1u << len) - 1); };
+    return (uint16_t)(section(turingPWM1.returnLength()) | (section(turingPWM2.returnLength()) << 8));
 }
 
 uint32_t MainApp::MemoryCardID()

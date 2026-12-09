@@ -13,11 +13,12 @@ commit `4fc4a95`). See [docs/](docs/) for the original card's manual and technic
 | Z switch | Behaviour |
 | --- | --- |
 | **Up** | Stock Turing Machine. Grid LEDs off, pots ignored. |
-| **Middle** (preset 2) | **Volts mode**: each Grid pot sets the voltage for one bit of the shift register. Each output is the sum of the pots whose bits are on (clipped at full scale). The Grid lights active bits full red as they shift across the pots; all other pots stay dark. |
+| **Middle** (preset 2) | **Volts mode**: each Grid pot sets the voltage for one bit of the shift register. Each output is the sum of the pots in the loop whose bits are on (clipped at full scale). The Grid shows the loop and the pot positions (see below). |
 
 - **Top 8 pots** (rows 1–2) → channel 1, bits 0–7.
 - **Bottom 8 pots** (rows 3–4) → channel 2, bits 0–7.
 - **Loop length 16**: all 16 pots follow one register and both channels output the same values.
+- **Grid LEDs**: pots inside the loop glow dim white (fixed 10 % brightness). Active bits are red, 25–100 % brightness following the pot position, as they shift across. With loop lengths below 8, the unused pots in each section are dark and never become active.
 - Pitch CV outs fit the summed voltage to the preset's scale; CV/Audio outs give it unquantised.
 - One pot fully up with its bit on gives (almost) full scale, so a single active bit in a locked loop turns the Grid into a step sequencer.
 - **X knob** loop lengths: 2, 3, 4, 5, 6, 8, 16.
@@ -95,9 +96,8 @@ Grid script ↔ firmware, all on USB MIDI cable 0:
 | --- | --- | --- |
 | Grid → Computer | ch 1, CC 32+v, 0–127 | Pot v moved (v = 0–15, row-major from the top-left) |
 | Grid → Computer | ch 1, Note 32+b, velocity >0 / 0 | BU16 button b pressed / released (BU16 default mapping) |
-| Computer → Grid | ch 16, CC v, 0 / 127 | Pot v's red LED off / on |
+| Computer → Grid | ch 16, CC v, 0 / 1 / 127 | Pot v is outside the loop (dark) / in the loop (dim white) / active (red) |
 | Computer → Grid | ch 16, CC 127 | Grid re-sends every pot value (sent at 0.3 s, 1 s and 2.5 s after the Grid is detected) |
-| Computer → Grid | ch 16, CC 126 | Ping; the Grid replies ch 16 CC 126 |
 
 [grid/test_grid.py](grid/test_grid.py) stands in for the Computer, so you can test the Grid side from a laptop (`pip install mido python-rtmidi`):
 
@@ -105,17 +105,19 @@ Grid script ↔ firmware, all on USB MIDI cable 0:
 python3 grid/test_grid.py dump
 ```
 
-Other commands: `ping`, `chase`, `led N`, `off`.
+Other commands: `chase`, `led N`, `off`, `loop LEN [ACTIVE...]` (for example `loop 5 0 3 9`).
 
 ### Grid notes
 
 - `rx_mode(0, 3)` is required. The mask bits are 1 = forward from USB, 2 = handle external (host) MIDI in Lua, 4 = handle internal. With only bit 1 set, `midirx_cb` never fires.
-- Each pot's own Color block runs on every turn and would relight the LED from the pot position. The script replaces each pot's `led_color`/`led_value` methods with no-ops and sets layer 1 to black (again on every dump request), so a pot is dark unless its bit is active, when it lights full red (layer 2). The script's own LED updates use the global `led_color`/`led_value` functions, which aren't affected.
+- Each pot's own Color block runs on every turn and would repaint the LED. The script replaces each pot's `led_color`/`led_value` methods with no-ops (again on every dump request) and paints layer 1 itself with the global `led_color`/`led_value` functions, which aren't affected.
+- The script repaints a pot when it turns by hooking `midi_auto_p1`, which each pot's MIDI block calls on every turn.
+- The paste script must stay under Grid Editor's 908-character limit for one code block.
 - Grid Editor's debug panel has a Lua **Evaluate** console, handy for checking module state.
 
 ## Firmware changes vs. upstream v1.5
 
-- `GridLink.cpp/.h`: TinyUSB MIDI host link to the Grid (pot values in, rate-limited LED updates out).
+- `GridLink.cpp/.h`: TinyUSB MIDI host link to the Grid (pot values and BU16 buttons in, rate-limited per-pot LED states out).
 - `main.cpp`: picks host or device mode at boot from the USB power role.
 - `MainApp.cpp/.h`: Volts mode (`PotModeActive`, `VoltsSum`, `GridLedMask`) and BU16 buttons (`OnGridButton`, applied on the audio core through a small command queue).
 - `Turing.cpp/.h`: `NoteFromValue()`, which maps any 0–255 value onto the preset's note pool; manual editing (`ForceFirstBit`, `ShiftPattern`, `ResetStart`, `LoadPattern`, …).

@@ -62,7 +62,8 @@ public:
     // ---- Grid PO16 "Volts" mode ----
     void SetGridMode(bool enabled) { gridMode = enabled; }
     bool UsbPortIsHost() { return USBPowerState() == DFP; } // Rev 1.1 hardware only
-    uint16_t GridLedMask(); // which Grid pot LEDs should be red right now (core 0)
+    uint16_t GridLedMask();  // which Grid pots' bits are on right now (core 0)
+    uint16_t GridLoopMask(); // which Grid pots are inside the loop (core 0); 0 outside preset 2
     void OnGridButton(uint8_t button, bool pressed); // BU16 button event (core 0)
     void LoadSavedPatterns();                         // read saved Grid patterns from flash (core 0, boot)
 

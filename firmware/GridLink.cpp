@@ -39,7 +39,8 @@ namespace GridLink
         uint8_t midiIdx = 0;
         uint32_t mountedAtMs = 0;
         unsigned dumpsSent = 0;
-        uint16_t sentMask = 0;
+        uint16_t sentMask = 0; // active bits last sent
+        uint16_t sentLoop = 0; // in-loop pots last sent
         bool forceLeds = true;
         uint32_t lastFullLedMs = 0;
         uint32_t lastLedSendMs = 0;
@@ -76,22 +77,27 @@ namespace GridLink
             }
         }
 
-        void SendLeds(uint16_t mask, uint32_t now)
+        // LED state per pot: 0 = outside the loop (dark), 1 = in the loop (dim white), 127 = active (red)
+        void SendLeds(uint16_t active, uint16_t loop, uint32_t now)
         {
             if (now - lastLedSendMs < LED_MIN_INTERVAL_MS)
                 return;
+            active &= loop; // a bit outside the loop is never shown
             bool full = forceLeds || (now - lastFullLedMs >= LED_REFRESH_MS);
-            uint16_t changed = full ? 0xFFFF : (uint16_t)(mask ^ sentMask);
+            uint16_t changed = full ? 0xFFFF : (uint16_t)((active ^ sentMask) | (loop ^ sentLoop));
             if (!changed)
                 return;
             lastLedSendMs = now;
             for (int v = 0; v < NUM_POTS; ++v)
             {
-                if (changed & (1u << v))
+                uint16_t bit = (uint16_t)(1u << v);
+                if (changed & bit)
                 {
-                    if (!SendCC(LED_CHANNEL, v, (mask >> v) & 1 ? 127 : 0))
+                    uint8_t state = (active & bit) ? 127 : (loop & bit) ? 1 : 0;
+                    if (!SendCC(LED_CHANNEL, v, state))
                         return; // TX buffer full: retry the rest next ms
-                    sentMask = (uint16_t)((sentMask & ~(1u << v)) | (mask & (1u << v)));
+                    sentMask = (uint16_t)((sentMask & ~bit) | (active & bit));
+                    sentLoop = (uint16_t)((sentLoop & ~bit) | (loop & bit));
                 }
             }
             if (full)
@@ -115,7 +121,7 @@ namespace GridLink
         return true;
     }
 
-    void Task(uint16_t ledMask)
+    void Task(uint16_t activeMask, uint16_t loopMask)
     {
         if (!mounted)
             return;
@@ -130,7 +136,7 @@ namespace GridLink
                 ++dumpsSent;
         }
 
-        SendLeds(ledMask, now);
+        SendLeds(activeMask, loopMask, now);
         tuh_midi_write_flush(midiIdx);
     }
 }
