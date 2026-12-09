@@ -1,0 +1,110 @@
+# Turing Expander
+
+A Volts-style expander for the Music Thing Modular **Workshop System Computer**
+Turing Machine card, using an **Intech Studio Grid PO16** as the expander, plugged
+straight into the Computer's USB port.
+
+Based on Tom Whitwell's Turing Machine card v1.5
+([upstream source](https://github.com/TomWhitwell/Workshop_Computer/tree/main/releases/03_Turing_Machine),
+commit `4fc4a95`). See [docs/](docs/) for the original card's manual and technical notes.
+
+## What it does
+
+| Z switch | Behaviour |
+| --- | --- |
+| **Up** | Stock Turing Machine. Grid LEDs off, pots ignored. |
+| **Middle** (preset 2) | **Volts mode**: each Grid pot sets the voltage for one bit of the shift register. Each output is the sum of the pots whose bits are on (clipped at full scale). The Grid lights active bits red as they shift across the pots. |
+
+- **Top 8 pots** (rows 1–2) → channel 1, bits 0–7.
+- **Bottom 8 pots** (rows 3–4) → channel 2, bits 0–7.
+- **Loop length 16**: all 16 pots follow one register and both channels output the same values.
+- Pitch CV outs fit the summed voltage to the preset's scale; CV/Audio outs give it unquantised.
+- One pot fully up with its bit on gives (almost) full scale, so a single active bit in a locked loop turns the Grid into a step sequencer.
+- **X knob** loop lengths: 2, 3, 4, 5, 6, 8, 16.
+- The Main knob still controls randomness, so you can lock, slip or randomise the pattern as usual.
+
+## Hardware
+
+- Workshop System Computer **Rev 1.1** (January 2025 or later). Earlier boards can't detect USB host mode.
+- Intech Studio Grid **PO16**, firmware **v1.5.8 or later**. Other Grid modules can be chained to it; only the PO16 is used.
+- A **powered USB hub** between the Computer and the Grid. The Computer's port only supplies about 150 mA.
+
+The Computer chooses its USB role at **power-up**:
+- Grid or hub plugged in → USB host, Grid mode.
+- Laptop plugged in → normal USB-MIDI device; the [Turing Machine web editor](https://tomwhitwell.github.io/Turing_Machine_Workshop_Computer/) works as usual.
+
+Power-cycle the Workshop System after changing what's plugged in.
+
+## Setup
+
+### 1. Grid
+
+1. Update the PO16 to firmware v1.5.8 or later in Grid Editor.
+2. Select the PO16 → **Element 16 (System)** → **Setup** event (not Utility).
+3. Add a Code block, paste [grid/po16_paste.lua](grid/po16_paste.lua), and click **Store**.
+
+[grid/po16_turing_volts.lua](grid/po16_turing_volts.lua) is the same script with comments.
+
+### 2. Build the firmware
+
+Needs the Pico SDK **2.2.0** (TinyUSB **0.20.0**), the Arm GNU toolchain (tested with 14.2), CMake and Ninja.
+
+```bash
+git clone --depth 1 --branch 2.2.0 https://github.com/raspberrypi/pico-sdk.git
+```
+
+```bash
+cd pico-sdk && git submodule update --init --depth 1 lib/tinyusb && cd lib/tinyusb && git fetch --depth 1 origin tag 0.20.0 && git checkout 0.20.0 && cd ../../..
+```
+
+```bash
+source env.sh && cmake -S firmware -B firmware/build -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C firmware/build
+```
+
+`env.sh` picks up `PICO_SDK_PATH` and `PICO_TOOLCHAIN_PATH` if they're set. Otherwise it looks for `pico-sdk/` and `toolchain/arm-gnu-toolchain-*/` in this folder or the one above.
+
+### 3. Flash
+
+Connect the Computer to your laptop, pull off the main knob, hold the button behind it, and tap **Reset/Load**. Then:
+
+```bash
+./flash.sh
+```
+
+## Protocol
+
+Grid script ↔ firmware, all on USB MIDI cable 0:
+
+| Direction | Message | Meaning |
+| --- | --- | --- |
+| Grid → Computer | ch 1, CC 32+v, 0–127 | Pot v moved (v = 0–15, row-major from the top-left) |
+| Computer → Grid | ch 16, CC v, 0 / 127 | Pot v's red LED off / on |
+| Computer → Grid | ch 16, CC 127 | Grid re-sends every pot value (sent at 0.3 s, 1 s and 2.5 s after the Grid is detected) |
+| Computer → Grid | ch 16, CC 126 | Ping; the Grid replies ch 16 CC 126 |
+
+[grid/test_grid.py](grid/test_grid.py) stands in for the Computer, so you can test the Grid side from a laptop (`pip install mido python-rtmidi`):
+
+```bash
+python3 grid/test_grid.py dump
+```
+
+Other commands: `ping`, `chase`, `led N`, `off`.
+
+### Grid notes
+
+- `rx_mode(0, 3)` is required. The mask bits are 1 = forward from USB, 2 = handle external (host) MIDI in Lua, 4 = handle internal. With only bit 1 set, `midirx_cb` never fires.
+- Each pot's own Color block sets LED layer 1 after the System Setup runs. The script re-applies the blue base colour on every dump request, so red (layer 2) only ever means "active bit".
+- Grid Editor's debug panel has a Lua **Evaluate** console, handy for checking module state.
+
+## Firmware changes vs. upstream v1.5
+
+- `GridLink.cpp/.h`: TinyUSB MIDI host link to the Grid (pot values in, rate-limited LED updates out).
+- `main.cpp`: picks host or device mode at boot from the USB power role.
+- `MainApp.cpp/.h`: Volts mode (`PotModeActive`, `VoltsSum`, `GridLedMask`).
+- `Turing.cpp/.h`: `NoteFromValue()`, which maps any 0–255 value onto the preset's note pool.
+- `UI.cpp/.h`: loop lengths without 12, a fix for an out-of-bounds read of the length table at full clockwise, and hysteresis on the X knob.
+- `tusb_config.h`, `CMakeLists.txt`: TinyUSB host enabled; `pico_stdio_usb` removed (this card has no CDC, and it doesn't build alongside `tinyusb_host`).
+
+## License
+
+GPL-3.0-or-later, the same as the upstream Turing Machine card. See [LICENSE](LICENSE).

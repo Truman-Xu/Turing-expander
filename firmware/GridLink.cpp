@@ -1,0 +1,117 @@
+// GridLink.cpp
+#include "GridLink.h"
+#include "tusb.h"
+#include "pico/time.h"
+
+namespace GridLink
+{
+    volatile uint8_t pots[NUM_POTS] = {0};
+
+    namespace
+    {
+        constexpr uint8_t POT_CHANNEL = 0;  // MIDI ch 1
+        constexpr uint8_t POT_CC_BASE = 32;
+        constexpr uint8_t LED_CHANNEL = 15; // MIDI ch 16
+        constexpr uint8_t DUMP_CC = 127;
+
+        // Ask for pot values a few times after mount; the Grid's Lua may still be starting
+        constexpr uint32_t dumpTimesMs[] = {300, 1000, 2500};
+        constexpr uint32_t LED_REFRESH_MS = 2000;
+        constexpr uint32_t LED_MIN_INTERVAL_MS = 8; // don't flood the Grid's MIDI input
+
+        volatile bool mounted = false;
+        uint8_t midiIdx = 0;
+        uint32_t mountedAtMs = 0;
+        unsigned dumpsSent = 0;
+        uint16_t sentMask = 0;
+        bool forceLeds = true;
+        uint32_t lastFullLedMs = 0;
+        uint32_t lastLedSendMs = 0;
+
+        uint32_t NowMs() { return to_ms_since_boot(get_absolute_time()); }
+
+        bool SendCC(uint8_t ch, uint8_t cc, uint8_t val)
+        {
+            const uint8_t pkt[4] = {0x0B, (uint8_t)(0xB0 | ch), cc, val}; // cable 0, CIN = CC
+            return tuh_midi_packet_write(midiIdx, pkt);
+        }
+
+        void ReadIncoming()
+        {
+            uint8_t pkt[4];
+            while (tuh_midi_packet_read(midiIdx, pkt))
+            {
+                if ((pkt[0] & 0x0F) != 0x0B)
+                    continue; // only CC packets
+                if (pkt[1] != (0xB0 | POT_CHANNEL))
+                    continue;
+                int v = pkt[2] - POT_CC_BASE;
+                if (v >= 0 && v < NUM_POTS)
+                    pots[v] = pkt[3] & 0x7F;
+            }
+        }
+
+        void SendLeds(uint16_t mask, uint32_t now)
+        {
+            if (now - lastLedSendMs < LED_MIN_INTERVAL_MS)
+                return;
+            bool full = forceLeds || (now - lastFullLedMs >= LED_REFRESH_MS);
+            uint16_t changed = full ? 0xFFFF : (uint16_t)(mask ^ sentMask);
+            if (!changed)
+                return;
+            lastLedSendMs = now;
+            for (int v = 0; v < NUM_POTS; ++v)
+            {
+                if (changed & (1u << v))
+                {
+                    if (!SendCC(LED_CHANNEL, v, (mask >> v) & 1 ? 127 : 0))
+                        return; // TX buffer full: retry the rest next ms
+                    sentMask = (uint16_t)((sentMask & ~(1u << v)) | (mask & (1u << v)));
+                }
+            }
+            if (full)
+            {
+                forceLeds = false;
+                lastFullLedMs = now;
+            }
+        }
+    }
+
+    bool Connected() { return mounted; }
+
+    void Task(uint16_t ledMask)
+    {
+        if (!mounted)
+            return;
+        uint32_t now = NowMs();
+
+        ReadIncoming();
+
+        if (dumpsSent < sizeof(dumpTimesMs) / sizeof(dumpTimesMs[0]) &&
+            now - mountedAtMs >= dumpTimesMs[dumpsSent])
+        {
+            if (SendCC(LED_CHANNEL, DUMP_CC, 127))
+                ++dumpsSent;
+        }
+
+        SendLeds(ledMask, now);
+        tuh_midi_write_flush(midiIdx);
+    }
+}
+
+// ---- TinyUSB MIDI host callbacks ----
+extern "C" void tuh_midi_mount_cb(uint8_t idx, const tuh_midi_mount_cb_t *)
+{
+    using namespace GridLink;
+    midiIdx = idx;
+    mountedAtMs = NowMs();
+    dumpsSent = 0;
+    forceLeds = true;
+    mounted = true;
+}
+
+extern "C" void tuh_midi_umount_cb(uint8_t idx)
+{
+    if (idx == GridLink::midiIdx)
+        GridLink::mounted = false;
+}
