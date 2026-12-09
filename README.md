@@ -93,7 +93,7 @@ Other commands: `ping`, `chase`, `led N`, `off`.
 ### Grid notes
 
 - `rx_mode(0, 3)` is required. The mask bits are 1 = forward from USB, 2 = handle external (host) MIDI in Lua, 4 = handle internal. With only bit 1 set, `midirx_cb` never fires.
-- Each pot's own Color block sets LED layer 1 after the System Setup runs. The script sets layer 1 to black on every dump request, so a pot is dark unless its bit is active, when it lights full red (layer 2).
+- Each pot's own Color block runs on every turn and would relight the LED from the pot position. The script replaces each pot's `led_color`/`led_value` methods with no-ops and sets layer 1 to black (again on every dump request), so a pot is dark unless its bit is active, when it lights full red (layer 2). The script's own LED updates use the global `led_color`/`led_value` functions, which aren't affected.
 - Grid Editor's debug panel has a Lua **Evaluate** console, handy for checking module state.
 
 ## Firmware changes vs. upstream v1.5
