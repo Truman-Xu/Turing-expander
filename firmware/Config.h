@@ -46,6 +46,12 @@ public:
 
     void load(bool forceReset = false);
     void save();
+
+    // A second, independent record in the same flash sector (after Data),
+    // used for saved Grid patterns. save() and saveExtra() each keep the other intact.
+    static const size_t EXTRA_OFFSET;
+    static void loadExtra(void *dst, size_t len);
+    static void saveExtra(const void *src, size_t len);
     Data &get();
 
 private:

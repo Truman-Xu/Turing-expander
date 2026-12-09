@@ -66,6 +66,7 @@ int main()
     sleep_ms(10); // allow switch readings to settle
     // Reload settings - initialised to defaults, then wait until the switch is released
     gApp->LoadSettings(gApp->SwitchDown());
+    gApp->LoadSavedPatterns();
     while (gApp->SwitchDown())
     {
         // do nothing
@@ -79,6 +80,10 @@ int main()
         {
             tuh_task();
             GridLink::Task(gApp->GridLedMask());
+            uint8_t button;
+            bool pressed;
+            while (GridLink::PopButton(button, pressed))
+                gApp->OnGridButton(button, pressed);
         }
         else
         {

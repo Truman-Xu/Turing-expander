@@ -80,6 +80,30 @@ void Config::save()
 
 }
 
+size_t const Config::EXTRA_OFFSET = 2048;
+
+void Config::loadExtra(void *dst, size_t len)
+{
+    memcpy(dst, CONFIG_FLASH_PTR + EXTRA_OFFSET, len);
+}
+
+void Config::saveExtra(const void *src, size_t len)
+{
+    memcpy(sector_buf, CONFIG_FLASH_PTR, Config::BLOCK_SIZE);
+    if (memcmp(src, sector_buf + EXTRA_OFFSET, len) == 0)
+        return; // no change
+
+    memcpy(wr_buf, sector_buf, Config::BLOCK_SIZE);
+    memcpy(wr_buf + EXTRA_OFFSET, src, len);
+
+    uint32_t ints = save_and_disable_interrupts();
+    multicore_lockout_start_blocking();
+    flash_range_erase(OFFSET, FLASH_SECTOR_SIZE);
+    flash_range_program(OFFSET, wr_buf, Config::BLOCK_SIZE);
+    multicore_lockout_end_blocking();
+    restore_interrupts(ints);
+}
+
 Config::Data &Config::get()
 {
     return config;

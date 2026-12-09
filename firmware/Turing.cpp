@@ -43,6 +43,76 @@ void Turing::Update(int pot, int maxRange)
     {
         _startValue = _sequence;
     }
+
+    if (++_phase >= _length)
+        _phase = 0;
+}
+
+// ---------------- Manual editing ----------------
+// The register keeps history above the loop length (bit len+j is bit j from len steps ago).
+// After a manual edit the higher bits are re-tiled from the loop, so the 8/16 pots and their
+// LEDs show a consistent locked loop straight away.
+
+uint16_t Turing::LoopMask() const
+{
+    return _length >= 16 ? 0xFFFF : (uint16_t)((1u << _length) - 1);
+}
+
+uint16_t Turing::RotateLoop(uint16_t v, bool right) const
+{
+    uint16_t m = LoopMask();
+    uint16_t low = v & m;
+    if (right) // towards higher bits: same direction as a clock step
+        low = (uint16_t)(((low << 1) | (low >> (_length - 1))) & m);
+    else
+        low = (uint16_t)(((low >> 1) | ((low & 1u) << (_length - 1))) & m);
+    return low;
+}
+
+uint16_t Turing::Tile(uint16_t v) const
+{
+    if (_length >= 16)
+        return v;
+    uint16_t low = v & LoopMask();
+    uint32_t out = 0;
+    for (int shift = 0; shift < 16; shift += _length)
+        out |= (uint32_t)low << shift;
+    return (uint16_t)out;
+}
+
+void Turing::ForceFirstBit(bool on)
+{
+    _sequence = on ? (_sequence | 1u) : (_sequence & ~1u);
+}
+
+void Turing::ShiftPattern(bool right)
+{
+    _sequence = Tile(RotateLoop(_sequence, right));
+}
+
+void Turing::ClearBits()
+{
+    _sequence = 0;
+}
+
+uint16_t Turing::StartAlignedPattern()
+{
+    uint16_t v = _sequence;
+    for (int i = 0; i < _phase; ++i)
+        v = RotateLoop(v, false); // undo the clock steps since the start position
+    return Tile(v);
+}
+
+void Turing::ResetStart()
+{
+    _sequence = StartAlignedPattern();
+    _phase = 0;
+}
+
+void Turing::LoadPattern(uint16_t p)
+{
+    _sequence = Tile(p);
+    _phase = 0;
 }
 
 // returns the full current sequence value as 16 bit number 0 to 65535
@@ -61,6 +131,8 @@ uint8_t Turing::DAC_8()
 
 void Turing::updateLength(int newLen)
 {
+    if (newLen != _length)
+        _phase = 0; // new loop: the start position is now
     _length = newLen;
 }
 

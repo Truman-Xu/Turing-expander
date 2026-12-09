@@ -98,6 +98,8 @@ void MainApp::LoadSettings(bool reset)
 
 void __not_in_flash_func(MainApp::ProcessSample)()
 {
+    if (gridMode)
+        ServiceGridCommands();
 
     // TEST_write_to_Pulse(0, true); // pulse to test on oscilloscope
 
@@ -168,6 +170,20 @@ void MainApp::Housekeeping()
     {
         // Clear invalid or duplicate BPM
         newBPM10 = 0;
+    }
+
+    // Saved Grid patterns: write to flash 2 s after the last Save (writing pauses core 1 briefly)
+    if (patternsDirty)
+    {
+        patternsDirty = false;
+        patternsSavePending = true;
+        patternsSaveAtUs = nowUs + 2000000;
+    }
+    if (patternsSavePending && nowUs >= patternsSaveAtUs && !pendingSave)
+    {
+        SavedPatterns copy = saved;
+        Config::saveExtra(&copy, sizeof copy);
+        patternsSavePending = false;
     }
 
     // Has 2 seconds passed since last change, and save is pending?
@@ -425,8 +441,12 @@ void MainApp::updateMainTuring()
         // Volts expander: each Grid pot is the voltage for one bit of the register.
         // Top 8 pots follow channel 1's bits 0-7; at length 16 all 16 pots follow
         // bits 0-15 and both channels output the same value.
-        uint16_t reg = turingPWM1.DAC_16();
         bool chain = ChainMode();
+        int8_t force = ForceFor(chain, 0);
+        if (force >= 0)
+            turingPWM1.ForceFirstBit(force);
+
+        uint16_t reg = turingPWM1.DAC_16();
         uint8_t volts = chain ? VoltsSum(reg, 0, 16) : VoltsSum(reg, 0, 8);
         int note = turingPWM1.NoteFromValue(volts) + midiOffset;
         WriteChannel1(volts, note);
@@ -453,6 +473,10 @@ void MainApp::updateDivTuring()
     {
         if (ChainMode())
             return; // channel 1 drives both outputs at length 16
+
+        int8_t force = ForceFor(false, 1);
+        if (force >= 0)
+            turingPWM2.ForceFirstBit(force);
 
         // Bottom 8 pots follow channel 2's bits 0-7
         uint8_t volts = VoltsSum(turingPWM2.DAC_16(), 8, 8);
@@ -505,6 +529,125 @@ void MainApp::WriteChannel2(uint8_t value, int midiNote)
 {
     AudioOut2(cv_map_u8(value));
     CVOut2MIDINote(midiNote);
+}
+
+// ---------------- Grid BU16 buttons (Labyrinth-style) ----------------
+//   Row 1 -> channel 1, row 2 -> channel 2 (at length 16 both rows edit the chained sequence)
+//   Columns:          Bit On | Bit Off | Shift Left   | Shift Right
+//   (Bit On/Off are held keys, applied on each clock step; see ForceFor)
+//   With Shift (BR):  Save   | Recall  | Reset start  | Clear
+
+void MainApp::OnGridButton(uint8_t button, bool pressed)
+{
+    if (button == 15) // bottom-right: Shift
+    {
+        shiftHeld = pressed;
+        return;
+    }
+    if (button > 7)
+        return; // rows 3-4 unused for now
+
+    uint8_t row = button / 4, col = button % 4;
+
+    if (!pressed)
+    {
+        if (col < 2)
+            forceBit[row] = -1; // Bit On/Off released: stop writing
+        return;
+    }
+
+    if (!PotModeActive())
+        return; // buttons, like the pots, only act on preset 2 (Z middle)
+
+    if (shiftHeld)
+    {
+        QueueGridOp(OP_SAVE + col, row);
+    }
+    else if (col < 2)
+    {
+        // Bit On/Off act only on clock steps: while held, each bit that steps into the
+        // first position is written on/off. A tap between two steps does nothing.
+        forceBit[row] = (col == 0) ? 1 : 0;
+    }
+    else
+    {
+        QueueGridOp(col, row);
+    }
+}
+
+void MainApp::QueueGridOp(uint8_t op, uint8_t row)
+{
+    uint8_t head = gridCmdHead;
+    uint8_t next = (uint8_t)((head + 1) % GRID_CMD_QUEUE);
+    if (next == gridCmdTail)
+        return; // full: drop
+    gridCmdQueue[head] = (uint8_t)((op << 1) | row);
+    __dmb();
+    gridCmdHead = next;
+}
+
+void __not_in_flash_func(MainApp::ServiceGridCommands)()
+{
+    while (gridCmdTail != gridCmdHead)
+    {
+        __dmb();
+        uint8_t tail = gridCmdTail;
+        uint8_t c = gridCmdQueue[tail];
+        gridCmdTail = (uint8_t)((tail + 1) % GRID_CMD_QUEUE);
+        ApplyGridOp(c >> 1, c & 1);
+    }
+}
+
+void MainApp::ApplyGridOp(uint8_t op, uint8_t row)
+{
+    bool chain = ChainMode();
+    Turing &t = (row == 0 || chain) ? turingPWM1 : turingPWM2;
+    int slot = chain ? 2 : row;
+
+    switch (op)
+    {
+    case OP_SHIFT_LEFT:
+        t.ShiftPattern(false);
+        break;
+    case OP_SHIFT_RIGHT:
+        t.ShiftPattern(true);
+        break;
+    case OP_SAVE:
+        saved.magic = PATTERNS_MAGIC;
+        saved.pattern[slot] = t.StartAlignedPattern();
+        saved.valid[slot] = 1;
+        patternsDirty = true;
+        break;
+    case OP_RECALL:
+        if (saved.valid[slot])
+            t.LoadPattern(saved.pattern[slot]);
+        break;
+    case OP_RESET_START:
+        t.ResetStart();
+        break;
+    case OP_CLEAR:
+        t.ClearBits();
+        break;
+    }
+}
+
+// Which held Bit On/Off key (if any) writes into this register on each clock step
+int8_t MainApp::ForceFor(bool chain, int row)
+{
+    if (!chain)
+        return forceBit[row];
+    int8_t a = forceBit[0], b = forceBit[1];
+    return a >= 0 ? a : b;
+}
+
+void MainApp::LoadSavedPatterns()
+{
+    SavedPatterns p;
+    Config::loadExtra(&p, sizeof p);
+    if (p.magic == PATTERNS_MAGIC)
+        saved = p;
+    else
+        saved = {};
 }
 
 uint16_t MainApp::GridLedMask()

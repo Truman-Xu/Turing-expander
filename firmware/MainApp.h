@@ -63,6 +63,8 @@ public:
     void SetGridMode(bool enabled) { gridMode = enabled; }
     bool UsbPortIsHost() { return USBPowerState() == DFP; } // Rev 1.1 hardware only
     uint16_t GridLedMask(); // which Grid pot LEDs should be red right now (core 0)
+    void OnGridButton(uint8_t button, bool pressed); // BU16 button event (core 0)
+    void LoadSavedPatterns();                         // read saved Grid patterns from flash (core 0, boot)
 
 private:
     Clock clk;
@@ -129,4 +131,43 @@ private:
     uint8_t VoltsSum(uint16_t reg, int firstPot, int numPots);
     void WriteChannel1(uint8_t value, int midiNote);
     void WriteChannel2(uint8_t value, int midiNote);
+
+    // Grid BU16 buttons (Labyrinth-style). Button events arrive on core 0; edits to the
+    // shift registers are queued and applied on core 1 so they never race the clock.
+    enum GridOp : uint8_t
+    {
+        OP_BIT_ON, // not queued: held keys act through forceBit on clock steps
+        OP_BIT_OFF,
+        OP_SHIFT_LEFT,
+        OP_SHIFT_RIGHT,
+        OP_SAVE, // shift + column 1
+        OP_RECALL,
+        OP_RESET_START,
+        OP_CLEAR
+    };
+    static constexpr unsigned GRID_CMD_QUEUE = 16;
+    volatile uint8_t gridCmdQueue[GRID_CMD_QUEUE];
+    volatile uint8_t gridCmdHead = 0; // written by core 0
+    volatile uint8_t gridCmdTail = 0; // written by core 1
+    volatile int8_t forceBit[2] = {-1, -1}; // per row: -1 none, 0/1 while Bit Off/On is held
+    bool shiftHeld = false;
+
+    void QueueGridOp(uint8_t op, uint8_t row);
+    void ServiceGridCommands(); // core 1
+    void ApplyGridOp(uint8_t op, uint8_t row);
+    int8_t ForceFor(bool chain, int row);
+
+    // Saved patterns: slot 0 = channel 1, slot 1 = channel 2, slot 2 = chained (length 16)
+    struct SavedPatterns
+    {
+        uint32_t magic;
+        uint16_t pattern[3];
+        uint8_t valid[3];
+        uint8_t reserved;
+    };
+    static constexpr uint32_t PATTERNS_MAGIC = 0x54585031; // "TXP1"
+    SavedPatterns saved = {};
+    volatile bool patternsDirty = false; // set on core 1 by Save
+    bool patternsSavePending = false;
+    uint64_t patternsSaveAtUs = 0;
 };

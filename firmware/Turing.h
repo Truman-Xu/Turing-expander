@@ -24,6 +24,15 @@ public:
     uint8_t NoteFromValue(uint8_t val); // map any 0-255 value onto this note pool
     void reset(); // Experimental - resets turing to the value at start of the current cycle
 
+    // ---- Manual editing (Grid buttons, Labyrinth-style). Call on the audio core only. ----
+    // Bit 0 is the "first position": the bit that has just rolled in, shown on the top-left pot.
+    void ForceFirstBit(bool on);      // set bit 0 (called on a clock step while Bit On/Off is held)
+    void ShiftPattern(bool right);    // rotate the loop by one bit; right = towards higher bits
+    void ClearBits();                 // all bits off
+    void ResetStart();                // rotate back to the start position; keeps bit states
+    uint16_t StartAlignedPattern();   // the loop as it was at the start position
+    void LoadPattern(uint16_t p);     // load a pattern and make now the start position
+
 private:
     uint16_t _sequence = 0; // randomise on initialisation
     int _length = 16;
@@ -38,4 +47,10 @@ private:
     // Experimental: Reset system
     uint16_t _startValue = 0;
     uint8_t _count = 0;
+
+    // Manual editing
+    uint8_t _phase = 0; // clock steps since the start position (mod length)
+    uint16_t LoopMask() const;
+    uint16_t RotateLoop(uint16_t v, bool right) const;
+    uint16_t Tile(uint16_t v) const; // repeat the low _length bits through all 16 bits
 };

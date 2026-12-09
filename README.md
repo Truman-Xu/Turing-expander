@@ -23,10 +23,26 @@ commit `4fc4a95`). See [docs/](docs/) for the original card's manual and technic
 - **X knob** loop lengths: 2, 3, 4, 5, 6, 8, 16.
 - The Main knob still controls randomness, so you can lock, slip or randomise the pattern as usual.
 
+### BU16 buttons (preset 2)
+
+Inspired by the Moog Labyrinth sequencer. Row 1 edits channel 1, row 2 edits channel 2; at loop length 16 both rows edit the chained sequence. The bottom-right button is **Shift**. Rows 3–4 are unused for now.
+
+| | Column 1 | Column 2 | Column 3 | Column 4 |
+| --- | --- | --- | --- | --- |
+| **Press** | Bit on | Bit off | Shift pattern left | Shift pattern right |
+| **Shift +** | Save pattern | Recall pattern | Reset to start position | Clear all bits |
+
+- **Bit on / off** act on clock steps, like a write head: while the key is held, each bit that steps into the first position (the top-left pot of that channel) is turned on (or off). A tap that starts and ends between two steps does nothing.
+- **Shift left / right** rotates the loop by one step, wrapping within the loop length.
+- **Save** stores the bit pattern as it was at the start position. **Recall** loads it and makes the current step the start position. Patterns are saved per channel (plus one for the chained 16-step loop) and kept in flash, written about 2 s after the last save.
+- **Reset to start position** rotates the loop back to where it started without changing the bits. **Clear** turns all bits off.
+- Edits mirror the loop through all 8 (or 16) pots, so the LEDs show the locked loop straight away. Changing the loop length makes the current step the new start position.
+- Buttons only act with Z in the middle, like the pots.
+
 ## Hardware
 
 - Workshop System Computer **Rev 1.1** (January 2025 or later). Earlier boards can't detect USB host mode.
-- Intech Studio Grid **PO16**, firmware **v1.5.8 or later**. Other Grid modules can be chained to it; only the PO16 is used.
+- Intech Studio Grid **PO16**, firmware **v1.5.8 or later**, optionally chained to a **BU16** for the buttons (default BU16 configuration, no script needed).
 - A **powered USB hub** between the Computer and the Grid. The Computer's port only supplies about 150 mA.
 
 The Computer chooses its USB role at **power-up**:
@@ -78,6 +94,7 @@ Grid script ↔ firmware, all on USB MIDI cable 0:
 | Direction | Message | Meaning |
 | --- | --- | --- |
 | Grid → Computer | ch 1, CC 32+v, 0–127 | Pot v moved (v = 0–15, row-major from the top-left) |
+| Grid → Computer | ch 1, Note 32+b, velocity >0 / 0 | BU16 button b pressed / released (BU16 default mapping) |
 | Computer → Grid | ch 16, CC v, 0 / 127 | Pot v's red LED off / on |
 | Computer → Grid | ch 16, CC 127 | Grid re-sends every pot value (sent at 0.3 s, 1 s and 2.5 s after the Grid is detected) |
 | Computer → Grid | ch 16, CC 126 | Ping; the Grid replies ch 16 CC 126 |
@@ -100,8 +117,9 @@ Other commands: `ping`, `chase`, `led N`, `off`.
 
 - `GridLink.cpp/.h`: TinyUSB MIDI host link to the Grid (pot values in, rate-limited LED updates out).
 - `main.cpp`: picks host or device mode at boot from the USB power role.
-- `MainApp.cpp/.h`: Volts mode (`PotModeActive`, `VoltsSum`, `GridLedMask`).
-- `Turing.cpp/.h`: `NoteFromValue()`, which maps any 0–255 value onto the preset's note pool.
+- `MainApp.cpp/.h`: Volts mode (`PotModeActive`, `VoltsSum`, `GridLedMask`) and BU16 buttons (`OnGridButton`, applied on the audio core through a small command queue).
+- `Turing.cpp/.h`: `NoteFromValue()`, which maps any 0–255 value onto the preset's note pool; manual editing (`ForceFirstBit`, `ShiftPattern`, `ResetStart`, `LoadPattern`, …).
+- `Config.cpp/.h`: `saveExtra`/`loadExtra`, a second record in the config flash sector for saved patterns.
 - `UI.cpp/.h`: loop lengths without 12, a fix for an out-of-bounds read of the length table at full clockwise, and hysteresis on the X knob.
 - `tusb_config.h`, `CMakeLists.txt`: TinyUSB host enabled; `pico_stdio_usb` removed (this card has no CDC, and it doesn't build alongside `tinyusb_host`).
 

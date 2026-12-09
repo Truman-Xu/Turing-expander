@@ -13,6 +13,22 @@ namespace GridLink
         constexpr uint8_t POT_CC_BASE = 32;
         constexpr uint8_t LED_CHANNEL = 15; // MIDI ch 16
         constexpr uint8_t DUMP_CC = 127;
+        constexpr uint8_t BUTTON_CHANNEL = 0; // MIDI ch 1
+        constexpr uint8_t BUTTON_NOTE_BASE = 32;
+
+        // Button event queue (core 0 only)
+        constexpr unsigned BUTTON_QUEUE = 32;
+        uint8_t buttonQueue[BUTTON_QUEUE];
+        unsigned buttonHead = 0, buttonTail = 0;
+
+        void PushButton(uint8_t b, bool pressed)
+        {
+            unsigned next = (buttonHead + 1) % BUTTON_QUEUE;
+            if (next == buttonTail)
+                return; // full: drop
+            buttonQueue[buttonHead] = (uint8_t)(b | (pressed ? 0x80 : 0));
+            buttonHead = next;
+        }
 
         // Ask for pot values a few times after mount; the Grid's Lua may still be starting
         constexpr uint32_t dumpTimesMs[] = {300, 1000, 2500};
@@ -41,8 +57,17 @@ namespace GridLink
             uint8_t pkt[4];
             while (tuh_midi_packet_read(midiIdx, pkt))
             {
-                if ((pkt[0] & 0x0F) != 0x0B)
-                    continue; // only CC packets
+                uint8_t cin = pkt[0] & 0x0F;
+                if ((cin == 0x09 || cin == 0x08) && (pkt[1] & 0x0F) == BUTTON_CHANNEL)
+                {
+                    // Note On (velocity 0 = release) / Note Off from the BU16
+                    int b = pkt[2] - BUTTON_NOTE_BASE;
+                    if (b >= 0 && b < 16)
+                        PushButton((uint8_t)b, cin == 0x09 && pkt[3] > 0);
+                    continue;
+                }
+                if (cin != 0x0B)
+                    continue; // otherwise only CC packets
                 if (pkt[1] != (0xB0 | POT_CHANNEL))
                     continue;
                 int v = pkt[2] - POT_CC_BASE;
@@ -78,6 +103,17 @@ namespace GridLink
     }
 
     bool Connected() { return mounted; }
+
+    bool PopButton(uint8_t &button, bool &pressed)
+    {
+        if (buttonTail == buttonHead)
+            return false;
+        uint8_t v = buttonQueue[buttonTail];
+        buttonTail = (buttonTail + 1) % BUTTON_QUEUE;
+        button = v & 0x7F;
+        pressed = (v & 0x80) != 0;
+        return true;
+    }
 
     void Task(uint16_t ledMask)
     {
