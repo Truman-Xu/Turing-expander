@@ -29,7 +29,15 @@ void Turing::Update(int pot, int maxRange)
         _count = 0;
     }
 
-    if (sample >= pot)
+    if (_reverse)
+    {
+        // Step the loop the other way: bit 0 wraps round to the top of the loop
+        // (flipped with the same probability as a forward step).
+        uint16_t low = _sequence & LoopMask();
+        uint16_t out = (uint16_t)((low & 1u) ^ (sample >= pot ? 1u : 0u));
+        _sequence = Tile((uint16_t)((low >> 1) | (out << (_length - 1))));
+    }
+    else if (sample >= pot)
     {
         _sequence = bitRotateLflip(_sequence, _length);
     }
@@ -44,7 +52,9 @@ void Turing::Update(int pot, int maxRange)
         _startValue = _sequence;
     }
 
-    if (++_phase >= _length)
+    if (_reverse)
+        _phase = (uint8_t)(_phase == 0 ? _length - 1 : _phase - 1);
+    else if (++_phase >= _length)
         _phase = 0;
 }
 

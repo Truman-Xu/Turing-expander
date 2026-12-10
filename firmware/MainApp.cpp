@@ -99,7 +99,20 @@ void MainApp::LoadSettings(bool reset)
 void __not_in_flash_func(MainApp::ProcessSample)()
 {
     if (gridMode)
+    {
         ServiceGridCommands();
+        // Mute takes effect at once (outputs otherwise only change on clock steps)
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            bool m = muted[ch] && PotModeActive();
+            if (m && !muteApplied[ch])
+            {
+                if (ch == 0) { AudioOut1(0); CVOut1MIDINote(60 + midiOffset); PulseOut1(false); }
+                else         { AudioOut2(0); CVOut2MIDINote(60 + midiOffset); PulseOut2(false); }
+            }
+            muteApplied[ch] = m;
+        }
+    }
 
     // TEST_write_to_Pulse(0, true); // pulse to test on oscilloscope
 
@@ -258,6 +271,9 @@ bool MainApp::PulseOutput1(bool requested)
         emit = requested;
     }
 
+    if (muted[0] && PotModeActive())
+        emit = false; // muted from the Grid: no pulses (CV outs go to 0 V in WriteChannel1/2)
+
     PulseOut1(emit);
     sendViz = true;
     return emit;
@@ -276,6 +292,9 @@ bool MainApp::PulseOutput2(bool requested)
     {
         emit = requested;
     }
+
+    if (muted[1] && PotModeActive())
+        emit = false;
 
     PulseOut2(emit);
     sendViz = true; // for testing
@@ -433,6 +452,7 @@ void MainApp::updateMainTuring()
 
     // Update Turing Machines
     turingDAC1.Update(KnobVal(Main), maxRange);
+    turingPWM1.SetReverse(PotModeActive() && reversed[0]);
     turingPWM1.Update(KnobVal(Main), maxRange);
     turingPulseLength1.Update(KnobVal(Main), maxRange);
 
@@ -468,6 +488,7 @@ void MainApp::updateMainTuring()
 void MainApp::updateDivTuring()
 {
     turingDAC2.Update(KnobVal(Main), maxRange);
+    turingPWM2.SetReverse(PotModeActive() && reversed[1]);
     turingPWM2.Update(KnobVal(Main), maxRange);
     turingPulseLength2.Update(KnobVal(Main), maxRange);
 
@@ -522,16 +543,18 @@ uint8_t MainApp::VoltsSum(uint16_t reg, int firstPot, int numPots)
     return sum > 255 ? 255 : (uint8_t)sum;
 }
 
+// Muted from the Grid: CV/Audio sits at 0 V; pitch CV at 0 V plus the CV 2 offset
+// (MIDI note 60 is calibrated 0 V)
 void MainApp::WriteChannel1(uint8_t value, int midiNote)
 {
-    AudioOut1(cv_map_u8(value));
-    CVOut1MIDINote(midiNote);
+    AudioOut1(muted[0] ? 0 : cv_map_u8(value));
+    CVOut1MIDINote(muted[0] ? 60 + midiOffset : midiNote);
 }
 
 void MainApp::WriteChannel2(uint8_t value, int midiNote)
 {
-    AudioOut2(cv_map_u8(value));
-    CVOut2MIDINote(midiNote);
+    AudioOut2(muted[1] ? 0 : cv_map_u8(value));
+    CVOut2MIDINote(muted[1] ? 60 + midiOffset : midiNote);
 }
 
 // ---------------- Grid BU16 buttons (Labyrinth-style) ----------------
@@ -547,8 +570,21 @@ void MainApp::OnGridButton(uint8_t button, bool pressed)
         shiftHeld = pressed;
         return;
     }
+    if (button >= 8 && button <= 11)
+    {
+        // Row 3 latches: Mute 1, Mute 2, Reverse 1, Reverse 2
+        if (pressed && PotModeActive())
+        {
+            int ch = button & 1;
+            if (button < 10)
+                muted[ch] = !muted[ch];
+            else
+                reversed[ch] = !reversed[ch];
+        }
+        return;
+    }
     if (button > 7)
-        return; // rows 3-4 unused for now
+        return; // the rest of rows 3-4 unused for now (shift + 12/13 change Grid pages)
 
     uint8_t row = button / 4, col = button % 4;
 
@@ -576,6 +612,22 @@ void MainApp::OnGridButton(uint8_t button, bool pressed)
     {
         QueueGridOp(col, row);
     }
+}
+
+void MainApp::OnGridHello()
+{
+    // After a page change the releases may never arrive: drop held-key state
+    shiftHeld = false;
+    forceBit[0] = forceBit[1] = -1;
+}
+
+uint32_t MainApp::GridButtonLeds()
+{
+    if (!gridMode || ModeSwitch())
+        return 0; // like the pots, only shown on preset 2
+    constexpr uint32_t RED = 1, ORANGE = 2;
+    return (muted[0] ? RED << 16 : 0) | (muted[1] ? RED << 18 : 0) |
+           (reversed[0] ? ORANGE << 20 : 0) | (reversed[1] ? ORANGE << 22 : 0);
 }
 
 void MainApp::QueueGridOp(uint8_t op, uint8_t row)

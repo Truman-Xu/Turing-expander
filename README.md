@@ -26,24 +26,29 @@ commit `4fc4a95`). See [docs/](docs/) for the original card's manual and technic
 
 ### BU16 buttons (preset 2)
 
-Inspired by the Moog Labyrinth sequencer. Row 1 edits channel 1, row 2 edits channel 2; at loop length 16 both rows edit the chained sequence. The bottom-right button is **Shift**. Rows 3–4 are unused for now.
+Inspired by the Moog Labyrinth sequencer. Row 1 edits channel 1, row 2 edits channel 2; at loop length 16 both rows edit the chained sequence. Row 3 holds latching Mute and Reverse. The bottom-right button is **Shift**.
 
 | | Column 1 | Column 2 | Column 3 | Column 4 |
 | --- | --- | --- | --- | --- |
-| **Press** | Bit on | Bit off | Shift pattern left | Shift pattern right |
-| **Shift +** | Save pattern | Recall pattern | Reset to start position | Clear all bits |
+| **Row 1–2 press** | Bit on | Bit off | Shift pattern left | Shift pattern right |
+| **Row 1–2 Shift +** | Save pattern | Recall pattern | Reset to start position | Clear all bits |
+| **Row 3 press** (latching) | Mute ch 1 (red) | Mute ch 2 (red) | Reverse ch 1 (orange) | Reverse ch 2 (orange) |
+| **Row 4 Shift +** | Previous Grid page | Next Grid page | | (Shift) |
 
 - **Bit on / off** act on clock steps, like a write head: while the key is held, each bit that steps into the first position (the top-left pot of that channel) is turned on (or off). A tap that starts and ends between two steps does nothing.
 - **Shift left / right** rotates the loop by one step, wrapping within the loop length.
 - **Save** stores the bit pattern as it was at the start position. **Recall** loads it and makes the current step the start position. Patterns are saved per channel (plus one for the chained 16-step loop) and kept in flash, written about 2 s after the last save.
 - **Reset to start position** rotates the loop back to where it started without changing the bits. **Clear** turns all bits off.
 - Edits mirror the loop through all 8 (or 16) pots, so the LEDs show the locked loop straight away. Changing the loop length makes the current step the new start position.
-- Buttons only act with Z in the middle, like the pots.
+- **Mute** silences the channel at once: pulses off, CV/Audio out at 0 V, pitch CV at 0 V plus the CV 2 offset (if patched). The sequence keeps running; unmuting resumes on the next clock step.
+- **Reverse** steps the loop the other way (bits move right to left across the pots). Random flips work as usual.
+- **Page keys** (Shift + row 4, buttons 1–2) change pages on every module. They need the BU16 script on each page, and the PO16 script only lives on page 1, so other pages are free for other uses.
+- Buttons and their LEDs only act with Z in the middle, like the pots. Mute and Reverse stay latched if you switch away and back.
 
 ## Hardware
 
 - Workshop System Computer **Rev 1.1** (January 2025 or later). Earlier boards can't detect USB host mode.
-- Intech Studio Grid **PO16**, firmware **v1.5.8 or later**, optionally chained to a **BU16** for the buttons (default BU16 configuration, no script needed).
+- Intech Studio Grid **PO16**, firmware **v1.5.8 or later**, optionally chained to a **BU16** for the buttons (with its own script).
 - A **powered USB hub** between the Computer and the Grid. The Computer's port only supplies about 150 mA.
 
 The Computer chooses its USB role at **power-up**:
@@ -56,11 +61,12 @@ Power-cycle the Workshop System after changing what's plugged in.
 
 ### 1. Grid
 
-1. Update the PO16 to firmware v1.5.8 or later in Grid Editor.
+1. Update the modules to firmware v1.5.8 or later in Grid Editor.
 2. Select the PO16 → **Element 16 (System)** → **Setup** event (not Utility).
 3. Add a Code block, paste [grid/po16_paste.lua](grid/po16_paste.lua), and click **Store**.
+4. Do the same on the BU16 with [grid/bu16_paste.lua](grid/bu16_paste.lua). For the page keys to work from other pages, paste it into the BU16's Setup on those pages too.
 
-[grid/po16_turing_volts.lua](grid/po16_turing_volts.lua) is the same script with comments.
+[grid/po16_turing_volts.lua](grid/po16_turing_volts.lua) and [grid/bu16_buttons.lua](grid/bu16_buttons.lua) are the same scripts with comments.
 
 ### 2. Build the firmware
 
@@ -95,7 +101,9 @@ Grid script ↔ firmware, all on USB MIDI cable 0:
 | Direction | Message | Meaning |
 | --- | --- | --- |
 | Grid → Computer | ch 1, CC 32+v, 0–127 | Pot v moved (v = 0–15, row-major from the top-left) |
-| Grid → Computer | ch 1, Note 32+b, velocity >0 / 0 | BU16 button b pressed / released (BU16 default mapping) |
+| Grid → Computer | ch 1, Note 32+b, velocity >0 / 0 | BU16 button b pressed / released |
+| Computer → Grid | ch 16, CC 64+b, 0 / 1 / 2 | BU16 button b's LED off / red / orange (buttons 8–11) |
+| Grid → Computer | ch 16, CC 125 | A module's Setup ran (boot or page change): the Computer re-sends LEDs, re-requests pot values and drops held keys |
 | Computer → Grid | ch 16, CC v, 0 / 1 / 127 | Pot v is outside the loop (dark) / in the loop (dim white) / active (red) |
 | Computer → Grid | ch 16, CC 127 | Grid re-sends every pot value (sent at 0.3 s, 1 s and 2.5 s after the Grid is detected) |
 
@@ -112,6 +120,7 @@ Other commands: `chase`, `led N`, `off`, `loop LEN [ACTIVE...]` (for example `lo
 - `rx_mode(0, 3)` is required. The mask bits are 1 = forward from USB, 2 = handle external (host) MIDI in Lua, 4 = handle internal. With only bit 1 set, `midirx_cb` never fires.
 - Each pot's own Color block runs on every turn and would repaint the LED. The script replaces each pot's `led_color`/`led_value` methods with no-ops (again on every dump request) and paints layer 1 itself with the global `led_color`/`led_value` functions, which aren't affected.
 - The script repaints a pot when it turns by hooking `midi_auto_p1`, which each pot's MIDI block calls on every turn.
+- On Grid firmware 1.5.8, `page_next()` does nothing and `page_prev()` doesn't exist; the BU16 script uses `page_load()`.
 - The paste script must stay under Grid Editor's 908-character limit for one code block.
 - Grid Editor's debug panel has a Lua **Evaluate** console, handy for checking module state.
 

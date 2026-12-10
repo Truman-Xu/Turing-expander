@@ -79,7 +79,9 @@ int main()
         if (usbHost)
         {
             tuh_task();
-            GridLink::Task(gApp->GridLedMask(), gApp->GridLoopMask());
+            GridLink::Task(gApp->GridLedMask(), gApp->GridLoopMask(), gApp->GridButtonLeds());
+            if (GridLink::TakeHello())
+                gApp->OnGridHello();
             uint8_t button;
             bool pressed;
             while (GridLink::PopButton(button, pressed))

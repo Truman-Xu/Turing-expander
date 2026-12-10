@@ -13,6 +13,9 @@ namespace GridLink
         constexpr uint8_t POT_CC_BASE = 32;
         constexpr uint8_t LED_CHANNEL = 15; // MIDI ch 16
         constexpr uint8_t DUMP_CC = 127;
+        constexpr uint8_t HELLO_CC = 125;
+        constexpr uint8_t BUTTON_LED_CC = 64;
+        constexpr int BUTTON_LED_FIRST = 8, BUTTON_LED_LAST = 11;
         constexpr uint8_t BUTTON_CHANNEL = 0; // MIDI ch 1
         constexpr uint8_t BUTTON_NOTE_BASE = 32;
 
@@ -41,6 +44,11 @@ namespace GridLink
         unsigned dumpsSent = 0;
         uint16_t sentMask = 0; // active bits last sent
         uint16_t sentLoop = 0; // in-loop pots last sent
+        uint32_t sentButtons = 0; // BU16 LED states last sent
+        bool forceButtons = true;
+        uint32_t lastButtonFullMs = 0;
+        bool hello = false;
+        bool dumpRequested = false;
         bool forceLeds = true;
         uint32_t lastFullLedMs = 0;
         uint32_t lastLedSendMs = 0;
@@ -69,6 +77,15 @@ namespace GridLink
                 }
                 if (cin != 0x0B)
                     continue; // otherwise only CC packets
+                if (pkt[1] == (0xB0 | LED_CHANNEL) && pkt[2] == HELLO_CC)
+                {
+                    // A module's Setup ran (boot or page change): repaint and resync
+                    hello = true;
+                    forceLeds = true;
+                    forceButtons = true;
+                    dumpRequested = true;
+                    continue;
+                }
                 if (pkt[1] != (0xB0 | POT_CHANNEL))
                     continue;
                 int v = pkt[2] - POT_CC_BASE;
@@ -106,9 +123,31 @@ namespace GridLink
                 lastFullLedMs = now;
             }
         }
+
+        // Returns false if the TX buffer filled up before everything was sent
+        bool SendButtonLeds(uint32_t states, bool full)
+        {
+            for (int b = BUTTON_LED_FIRST; b <= BUTTON_LED_LAST; ++b)
+            {
+                uint32_t m = 3u << (2 * b);
+                if (!full && !((states ^ sentButtons) & m))
+                    continue;
+                if (!SendCC(LED_CHANNEL, (uint8_t)(BUTTON_LED_CC + b), (uint8_t)((states & m) >> (2 * b))))
+                    return false; // TX buffer full: retry next time
+                sentButtons = (sentButtons & ~m) | (states & m);
+            }
+            return true;
+        }
     }
 
     bool Connected() { return mounted; }
+
+    bool TakeHello()
+    {
+        bool h = hello;
+        hello = false;
+        return h;
+    }
 
     bool PopButton(uint8_t &button, bool &pressed)
     {
@@ -121,7 +160,7 @@ namespace GridLink
         return true;
     }
 
-    void Task(uint16_t activeMask, uint16_t loopMask)
+    void Task(uint16_t activeMask, uint16_t loopMask, uint32_t buttonLeds)
     {
         if (!mounted)
             return;
@@ -136,7 +175,18 @@ namespace GridLink
                 ++dumpsSent;
         }
 
+        if (dumpRequested && SendCC(LED_CHANNEL, DUMP_CC, 127))
+            dumpRequested = false;
+
         SendLeds(activeMask, loopMask, now);
+
+        // BU16 LEDs change only on button presses: send changes at once, everything every 2 s
+        bool fullButtons = forceButtons || (now - lastButtonFullMs >= LED_REFRESH_MS);
+        if (SendButtonLeds(buttonLeds, fullButtons) && fullButtons)
+        {
+            forceButtons = false;
+            lastButtonFullMs = now;
+        }
         tuh_midi_write_flush(midiIdx);
     }
 }
@@ -149,6 +199,7 @@ extern "C" void tuh_midi_mount_cb(uint8_t idx, const tuh_midi_mount_cb_t *)
     mountedAtMs = NowMs();
     dumpsSent = 0;
     forceLeds = true;
+    forceButtons = true;
     mounted = true;
 }
 

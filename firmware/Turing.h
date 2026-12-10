@@ -32,6 +32,7 @@ public:
     void ResetStart();                // rotate back to the start position; keeps bit states
     uint16_t StartAlignedPattern();   // the loop as it was at the start position
     void LoadPattern(uint16_t p);     // load a pattern and make now the start position
+    void SetReverse(bool r) { _reverse = r; } // step the loop the other way (towards bit 0)
 
 private:
     uint16_t _sequence = 0; // randomise on initialisation
@@ -49,7 +50,8 @@ private:
     uint8_t _count = 0;
 
     // Manual editing
-    uint8_t _phase = 0; // clock steps since the start position (mod length)
+    uint8_t _phase = 0; // net forward clock steps since the start position (mod length)
+    volatile bool _reverse = false;
     uint16_t LoopMask() const;
     uint16_t RotateLoop(uint16_t v, bool right) const;
     uint16_t Tile(uint16_t v) const; // repeat the low _length bits through all 16 bits

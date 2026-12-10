@@ -65,6 +65,8 @@ public:
     uint16_t GridLedMask();  // which Grid pots' bits are on right now (core 0)
     uint16_t GridLoopMask(); // which Grid pots are inside the loop (core 0); 0 outside preset 2
     void OnGridButton(uint8_t button, bool pressed); // BU16 button event (core 0)
+    void OnGridHello();                               // a Grid module's Setup ran (core 0)
+    uint32_t GridButtonLeds();                        // BU16 LED states, 2 bits per button (core 0)
     void LoadSavedPatterns();                         // read saved Grid patterns from flash (core 0, boot)
 
 private:
@@ -152,6 +154,9 @@ private:
     volatile uint8_t gridCmdTail = 0; // written by core 1
     volatile int8_t forceBit[2] = {-1, -1}; // per row: -1 none, 0/1 while Bit Off/On is held
     bool shiftHeld = false;
+    volatile bool muted[2] = {false, false};    // latched by BU16 row 3, buttons 1-2
+    volatile bool reversed[2] = {false, false}; // latched by BU16 row 3, buttons 3-4
+    bool muteApplied[2] = {false, false};       // core 1: mute already written to the outputs
 
     void QueueGridOp(uint8_t op, uint8_t row);
     void ServiceGridCommands(); // core 1
